@@ -79,6 +79,7 @@ dependencies {
     compileOnly("com.android.tools.build:gradle-api:${libs.versions.agp.get()}")
 
     testImplementation(libs.junit)
+    testImplementation(libs.truth)
     testImplementation(gradleTestKit())
     // Real KSP + Kotlin Gradle plugins on the *test* classpath only, so tests can apply them for
     // real via ProjectBuilder instead of faking the integration - kept off the plugin's own

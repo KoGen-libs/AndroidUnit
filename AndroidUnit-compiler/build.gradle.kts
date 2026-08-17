@@ -36,9 +36,15 @@ dependencies {
     }
 
     testImplementation(libs.junit)
+    testImplementation(libs.truth)
     testImplementation(libs.mockito.core)
     testImplementation(libs.kctfork.core)
     testImplementation(libs.kctfork.ksp)
+    // Not used directly by this module's own test code - these are what the *generated* test
+    // sources kctfork compiles as part of each test case reference (mockk(), Dispatchers.setMain,
+    // TestDispatcher, ...). Needed for kspWithCompilation's real second pass to succeed.
+    testImplementation(libs.mockk)
+    testImplementation(libs.coroutines.test)
 }
 
 publishing {
