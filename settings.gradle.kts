@@ -14,9 +14,6 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        // TEMPORARY, for local verification of an unreleased androidArc fix - see the androidArc
-        // version override in gradle/libs.versions.toml. Revert both together.
-        mavenLocal()
         google()
         mavenCentral()
     }

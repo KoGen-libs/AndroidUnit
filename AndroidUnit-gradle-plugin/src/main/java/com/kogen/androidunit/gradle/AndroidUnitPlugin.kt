@@ -46,9 +46,22 @@ abstract class AndroidUnitPlugin : Plugin<Project> {
         // dependency added too late can miss kspDebug/kspRelease deciding whether there's
         // anything to process, and no kspDebugKotlin task gets created at all.
         target.pluginManager.withPlugin(KSP_PLUGIN_ID) {
-            val version = pluginVersion()
+            val properties = versionProperties()
+            val version = properties.requireProperty("version")
             target.dependencies.add("implementation", "io.github.eugenprog:androidunit:$version")
             target.dependencies.add("ksp", "io.github.eugenprog:androidunit-compiler:$version")
+
+            // Every generated MVI-tier test unconditionally references mockk()/runTest()/
+            // UnconfinedTestDispatcher()/@Test - a consumer project without these on its own test
+            // classpath was confirmed (by actually building against one) to fail with "Unresolved
+            // reference 'mockk'" etc. across every generated file. "Applying the plugin is enough"
+            // has to include these, not just the implementation()/ksp() deps above.
+            target.dependencies.add("testImplementation", "io.mockk:mockk:${properties.requireProperty("mockkVersion")}")
+            target.dependencies.add(
+                "testImplementation",
+                "org.jetbrains.kotlinx:kotlinx-coroutines-test:${properties.requireProperty("coroutinesVersion")}",
+            )
+            target.dependencies.add("testImplementation", "junit:junit:${properties.requireProperty("junitVersion")}")
         }
 
         target.afterEvaluate {
@@ -112,21 +125,22 @@ abstract class AndroidUnitPlugin : Plugin<Project> {
     }
 
     /**
-     * This plugin's own published version, read from a resource generated at build time (see
-     * `writeVersionProperties` in this module's build.gradle.kts) - used to pull in the matching
-     * runtime/compiler versions, since all three are always released together under the same
-     * version number.
+     * This plugin's own published version, plus the mockk/coroutines-test/junit versions it was
+     * tested against, all read from a resource generated at build time (see
+     * `writeVersionProperties` in this module's build.gradle.kts) - the version is used to pull in
+     * the matching runtime/compiler versions (all three are always released together under the
+     * same version number), the rest to add the testImplementation deps generated tests need.
      */
-    private fun pluginVersion(): String {
+    private fun versionProperties(): Properties {
         val resource = javaClass.classLoader
             .getResourceAsStream("androidunit-plugin-version.properties")
             ?: throw GradleException(
                 "androidUnit: couldn't find its own version-properties resource - this indicates " +
                     "a broken build of the plugin itself, not a problem with your project.",
             )
-        return resource.use { stream ->
-            Properties().apply { load(stream) }.getProperty("version")
-                ?: throw GradleException("androidUnit: version-properties resource has no 'version' entry.")
-        }
+        return resource.use { stream -> Properties().apply { load(stream) } }
     }
+
+    private fun Properties.requireProperty(name: String): String =
+        getProperty(name) ?: throw GradleException("androidUnit: version-properties resource has no '$name' entry.")
 }

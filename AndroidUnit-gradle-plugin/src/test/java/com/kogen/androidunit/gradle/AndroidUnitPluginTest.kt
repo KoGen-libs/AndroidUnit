@@ -100,6 +100,38 @@ class AndroidUnitPluginTest {
     }
 
     @Test
+    fun `applying androidUnit after KSP adds testImplementation deps for mockk, coroutines-test, and junit`() {
+        // Regression test: a real consumer project applying only "id(androidUnit)" (no manual
+        // testImplementation deps of their own) was confirmed, by actually building against one,
+        // to fail every single generated MVI-tier test with "Unresolved reference 'mockk'" (and
+        // 'runTest', 'UnconfinedTestDispatcher', '@Test', ...) - the implementation()/ksp() deps
+        // alone aren't enough, since the generated code also unconditionally needs these.
+        writeProject(
+            """
+            plugins {
+                kotlin("jvm") version "2.1.21"
+                id("com.google.devtools.ksp") version "2.1.21-2.0.2"
+                id("io.github.eugenprog.androidunit")
+            }
+
+            tasks.register("printTestDeps") {
+                doLast {
+                    configurations.getByName("testImplementation").dependencies.forEach {
+                        println("DEP testImplementation: ${'$'}{it.group}:${'$'}{it.name}:${'$'}{it.version}")
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+
+        val result = runner("printTestDeps").build()
+
+        assertThat(result.output).contains("DEP testImplementation: io.mockk:mockk:")
+        assertThat(result.output).contains("DEP testImplementation: org.jetbrains.kotlinx:kotlinx-coroutines-test:")
+        assertThat(result.output).contains("DEP testImplementation: junit:junit:")
+    }
+
+    @Test
     fun `androidUnit dependencies use its own version, read from the generated properties resource`() {
         writeProject(
             """
