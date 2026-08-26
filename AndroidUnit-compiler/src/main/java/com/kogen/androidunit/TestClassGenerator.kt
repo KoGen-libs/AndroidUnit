@@ -95,12 +95,23 @@ fun KSClassDeclaration.resolveConstructorParams(): List<ConstructorParam> =
         }
     }
 
-/** Adds one property per [params] to [this] builder - a relaxed mock for [ConstructorParam.Mocked], an abstract member the concrete test must override for [ConstructorParam.UserSupplied]. */
+/**
+ * Adds one property per [params] to [this] builder - a relaxed mock for [ConstructorParam.Mocked],
+ * an abstract member the concrete test must override for [ConstructorParam.UserSupplied].
+ *
+ * The [ConstructorParam.Mocked] property is `open`, not just a plain `val` - a target whose
+ * constructor dependency is itself collected as a `Flow` in `init {}` (a real, common shape: the
+ * ViewModel's state partly comes from observing that dependency, not just from calling it inside
+ * an Action handler) needs the concrete test to supply its own pre-stubbed mock *before*
+ * `setUp()` constructs the target, and a plain `val` gives no way to do that at all.
+ */
 private fun TypeSpec.Builder.addConstructorParamProperties(params: List<ConstructorParam>): TypeSpec.Builder {
     params.forEach { param ->
         val propertyBuilder = PropertySpec.builder(param.name, param.type).addModifiers(KModifier.PROTECTED)
         when (param) {
-            is ConstructorParam.Mocked -> propertyBuilder.initializer(CodeBlock.of("%M(relaxed = true)", MOCKK))
+            is ConstructorParam.Mocked -> propertyBuilder
+                .addModifiers(KModifier.OPEN)
+                .initializer(CodeBlock.of("%M(relaxed = true)", MOCKK))
             is ConstructorParam.UserSupplied -> propertyBuilder.addModifiers(KModifier.ABSTRACT)
         }
         addProperty(propertyBuilder.build())

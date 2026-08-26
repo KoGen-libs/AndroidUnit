@@ -132,11 +132,52 @@ class AndroidUnitProcessorTest {
 
         assertThat(result.exitCode).isEqualTo(KotlinCompilation.ExitCode.OK)
         val generated = result.generatedText("AbstractFormatterTest.kt")
-        assertThat(generated).contains("protected val repo: Repo = mockk(relaxed = true)")
+        assertThat(generated).contains("protected open val repo: Repo = mockk(relaxed = true)")
         assertThat(generated).contains("subject = Formatter(repo)")
         // Tier 0 - no coroutine scope, no Log mocking, since there's no ViewModel/coroutineScope in play.
         assertThat(generated).doesNotContain("setMain")
         assertThat(generated).doesNotContain("mockkStatic")
+    }
+
+    @Test
+    fun `a mocked constructor-param property is open, so a concrete test can override it with its own pre-configured mock`() {
+        // Real-world need this covers: a target that collects a constructor-param dependency's
+        // own Flow property in init {} (state that comes from observing that dependency, not just
+        // from calling it inside an Action handler) needs the concrete test to hand it a
+        // pre-stubbed mock *before* setUp() constructs the target - a plain (non-open) val gives
+        // no way to do that at all. Compiles a concrete test overriding the mocked property for
+        // real, rather than just checking the generated text, since the previous non-open val
+        // would only fail at the point a real subclass actually tries to override it.
+        val result = compile(
+            SourceFile.kotlin(
+                "Formatter.kt",
+                """
+                package test
+                import com.kogen.androidunit.annotations.KoGenUnit
+
+                interface Repo { fun greet(): String }
+
+                @KoGenUnit
+                class Formatter(private val repo: Repo)
+                """.trimIndent(),
+            ),
+            SourceFile.kotlin(
+                "FormatterTest.kt",
+                """
+                package test
+                import io.mockk.every
+                import io.mockk.mockk
+
+                class FormatterTest : AbstractFormatterTest() {
+                    override val repo: Repo = mockk(relaxed = true) {
+                        every { greet() } returns "configured before setUp()"
+                    }
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        assertThat(result.exitCode).isEqualTo(KotlinCompilation.ExitCode.OK)
     }
 
     @Test
