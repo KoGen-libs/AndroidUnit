@@ -44,9 +44,7 @@ All notable changes to this project are documented here. Format loosely follows
   indirect-inheritance warning with Log-mocked base-tier fallback, the non-androidArc per-Action
   tier (unambiguous and ambiguous handler/state resolution, non-sealed Action types with variants
   nested directly inside them, multi-level sealed Action hierarchies with same-named leaves under
-  different groups), and `internal` targets getting an `internal` test base. Verified further
-  against a real, unrelated production codebase's own MVI setup (not androidArc) - every
-  structurally-detected target's generated test actually compiles.
+  different groups), and `internal` targets getting an `internal` test base.
 - `AndroidUnit-gradle-plugin` functional test suite (via Gradle TestKit, against the plugin's real
   compiled classes): the "KSP must be applied" error, the dependency-adding logic once KSP is
   present (including the `testImplementation` deps generated tests need), and that the added
@@ -63,6 +61,5 @@ All notable changes to this project are documented here. Format loosely follows
 - The non-androidArc per-Action tier only recognizes state exposed as `StateFlow`/`MutableStateFlow`
   - not `LiveData`. A non-sealed Action type's variants are only found if they're nested directly
   inside it; an implementation declared elsewhere is missed.
-- No generated test has actually been run against a real, unrelated production ViewModel yet -
-  verification so far is compile-only (real KSP execution producing code that compiles cleanly),
-  not runtime behavior.
+- The test suite verifies that generated tests compile; it doesn't run them, so a generated test's
+  runtime behavior isn't separately covered.
