@@ -4,11 +4,12 @@ kotlin = "2.1.21"
 coreKtx = "1.15.0"
 ksp = "2.1.21-2.0.2"
 jreleaser = "1.14.0"
+gradlePluginPublish = "2.1.1"
 kotlinpoet = "1.18.1"
 junit = "4.13.2"
 mockito = "5.14.2"
 kctfork = "0.7.1"
-androidArc = "0.0.1-test"
+androidArc = "1.0.2"
 coroutines = "1.11.0"
 lifecycleViewmodel = "2.8.7"
 mockk = "1.13.13"
@@ -41,3 +42,4 @@ kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 jreleaser = { id = "org.jreleaser", version.ref = "jreleaser" }
+gradle-plugin-publish = { id = "com.gradle.plugin-publish", version.ref = "gradlePluginPublish" }

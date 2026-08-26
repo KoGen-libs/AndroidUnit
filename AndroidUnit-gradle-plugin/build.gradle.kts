@@ -1,9 +1,9 @@
 plugins {
     `java-gradle-plugin`
     alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.jreleaser)
     id("maven-publish")
     id("signing")
+    alias(libs.plugins.gradle.plugin.publish)
 }
 
 group = project.properties["GROUP"].toString()
@@ -20,6 +20,8 @@ kotlin {
 }
 
 gradlePlugin {
+    website.set("https://github.com/KoGen-libs/AndroidUnit")
+    vcsUrl.set("https://github.com/KoGen-libs/AndroidUnit")
     plugins {
         create("androidUnit") {
             id = "io.github.eugenprog.androidunit"
@@ -28,6 +30,7 @@ gradlePlugin {
             // configures (mirrors koGenDi-gradle-plugin's role for KoGen DI).
             description = "Typed Gradle DSL for the AndroidUnit KSP compiler - skeleton stage."
             implementationClass = "com.kogen.androidunit.gradle.AndroidUnitPlugin"
+            tags = listOf("android", "testing", "ksp", "codegen")
         }
     }
 }
@@ -36,16 +39,35 @@ gradlePlugin {
 // implementation()/ksp() dependencies on the rest of the library. A generated resource, rather
 // than reading the jar manifest, since Gradle doesn't stamp Implementation-Version into the
 // manifest by default and this avoids relying on that. (Same approach as koGenDi-gradle-plugin.)
+//
+// Also carries the exact mockk/coroutines-test/junit versions this AndroidUnit build was tested
+// against - the plugin adds these as testImplementation too (see AndroidUnitPlugin), since every
+// generated MVI-tier test unconditionally references mockk()/runTest()/UnconfinedTestDispatcher()/
+// @Test regardless of whether the consumer's own project happens to already have them. A real
+// consumer project without its own mockk/coroutines-test on the test classpath was confirmed (by
+// actually building against one) to fail with "Unresolved reference 'mockk'" etc. across every
+// generated test file - "applying the plugin is enough" isn't true without this.
 val versionPropertiesDir = layout.buildDirectory.dir("generated/version-properties")
 val writeVersionProperties = tasks.register("writeVersionProperties") {
     val outputDir = versionPropertiesDir
     val versionValue = project.version.toString()
+    val mockkVersion = libs.versions.mockk.get()
+    val coroutinesVersion = libs.versions.coroutines.get()
+    val junitVersion = libs.versions.junit.get()
     inputs.property("version", versionValue)
+    inputs.property("mockkVersion", mockkVersion)
+    inputs.property("coroutinesVersion", coroutinesVersion)
+    inputs.property("junitVersion", junitVersion)
     outputs.dir(outputDir)
     doLast {
         outputDir.get().asFile.apply {
             mkdirs()
-            resolve("androidunit-plugin-version.properties").writeText("version=$versionValue")
+            resolve("androidunit-plugin-version.properties").writeText(
+                "version=$versionValue\n" +
+                    "mockkVersion=$mockkVersion\n" +
+                    "coroutinesVersion=$coroutinesVersion\n" +
+                    "junitVersion=$junitVersion\n",
+            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.kogen.androidunit
 
+import com.google.devtools.ksp.isInternal
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.squareup.kotlinpoet.ClassName
@@ -113,6 +114,21 @@ private fun androidUnitFileComment() =
         "Override the abstract methods below to fill in the actual test logic."
 
 /**
+ * ABSTRACT, plus INTERNAL if [target] itself is `internal` - a real `internal` ViewModel in
+ * production code confirmed (by actually building against it) that a `public`/`protected` member
+ * of the generated class referencing an `internal` type (a constructor-param property, the
+ * `subject`/`viewModel` property, ...) doesn't compile at all ("exposes its 'internal' type")
+ * unless the class itself is at most as visible as what it exposes. `internal` costs nothing here
+ * - the concrete test subclass lives in the same module's own test source set, which Kotlin/AGP
+ * already treats as a friend of `main` for `internal` visibility.
+ */
+private fun TypeSpec.Builder.addAbstractModifiers(target: KSClassDeclaration): TypeSpec.Builder {
+    addModifiers(KModifier.ABSTRACT)
+    if (target.isInternal()) addModifiers(KModifier.INTERNAL)
+    return this
+}
+
+/**
  * Tier 0/1 (`@KoGenUnit`): mocks every [params] dependency and constructs [target] from them in a
  * generated `setUp()`. [needsCoroutineScope] (either the annotation's own `coroutineScope = true`,
  * or - unconditionally - [target] being a ViewModel, which [AndroidUnitProcessor] already
@@ -129,7 +145,7 @@ fun generateUnitTestBase(
     val abstractClassName = "Abstract${target.simpleName.asString()}Test"
 
     val classBuilder = TypeSpec.classBuilder(abstractClassName)
-        .addModifiers(KModifier.ABSTRACT)
+        .addAbstractModifiers(target)
         .addKdoc(androidUnitFileComment())
         .addConstructorParamProperties(params)
 
@@ -215,7 +231,7 @@ fun generateMviTestBase(
     val abstractClassName = "Abstract${target.simpleName.asString()}Test"
 
     val classBuilder = TypeSpec.classBuilder(abstractClassName)
-        .addModifiers(KModifier.ABSTRACT)
+        .addAbstractModifiers(target)
         .addKdoc(androidUnitFileComment())
         .addAnnotation(
             com.squareup.kotlinpoet.AnnotationSpec.builder(ClassName("kotlin", "OptIn"))
@@ -257,9 +273,13 @@ fun generateMviTestBase(
             .build(),
     )
 
-    actionDecl.getSealedSubclasses().forEach { variant ->
-        val variantName = variant.simpleName.asString()
-        val actionClassName = actionDecl.toClassName().nestedClass(variantName)
+    actionDecl.actionVariants().forEach { actionVariant ->
+        val variant = actionVariant.decl
+        val variantName = actionVariant.testName
+        // The real declaration's own ClassName, not actionDecl.nestedClass(variantName) - a leaf
+        // found under an intermediate sealed group (see actionVariants' doc comment) is nested two
+        // (or more) levels deep, not directly under actionDecl.
+        val actionClassName = variant.toClassName()
         val ctorParams = variant.mockableConstructorParams()
 
         val dispatchExpr: CodeBlock
@@ -335,6 +355,135 @@ fun generateMviTestBase(
             .addStatement("check(effect == null) { %P }", "Expected no effect, but got \$effect")
             .build(),
     )
+
+    return FileSpec.builder(packageName, abstractClassName).addType(classBuilder.build()).build()
+}
+
+/**
+ * Tier 2, foreign-MVI variant: same @Test-per-Action-variant shape as [generateMviTestBase], for a
+ * ViewModel with no androidArc connection at all whose Action+handler were still structurally
+ * detected (see `findForeignMviShape` in `AndroidUnitProcessor`) - one public function taking a
+ * sealed Action. Calls that handler directly (there's no `dispatch()`/`awaitIdle()` contract to
+ * rely on outside androidArc) - no Log-mocking, no effects support, since neither is structurally
+ * detectable here.
+ *
+ * [state], when non-null, is the one unambiguous public `StateFlow`/`MutableStateFlow` property
+ * found alongside the Action+handler - `verify$variant(state: StateClassName)` is generated to
+ * read it right after dispatch, same as [generateMviTestBase]. When `null` (no such property, or
+ * more than one candidate - a shared MVI base class exposing a second channel, e.g. a separate
+ * error state, alongside the main one turned out to be common enough in real code that requiring
+ * exactly one here would silently disqualify the whole class), `verify$variant()` still gets
+ * generated, just with no state argument - the concrete test can still reach the ViewModel's own
+ * public state property directly (it's on `viewModel`, always accessible), this just skips
+ * auto-wiring it in as a typed parameter.
+ */
+internal fun generateForeignMviTestBase(
+    target: KSClassDeclaration,
+    params: List<ConstructorParam>,
+    handlerName: String,
+    actionDecl: KSClassDeclaration,
+    state: ForeignMviState?,
+): FileSpec {
+    val packageName = target.packageName.asString()
+    val targetClassName = target.toClassName()
+    val stateClassName = state?.stateDecl?.toClassName()
+    val abstractClassName = "Abstract${target.simpleName.asString()}Test"
+
+    val classBuilder = TypeSpec.classBuilder(abstractClassName)
+        .addAbstractModifiers(target)
+        .addKdoc(androidUnitFileComment())
+        .addAnnotation(
+            com.squareup.kotlinpoet.AnnotationSpec.builder(ClassName("kotlin", "OptIn"))
+                .addMember("%T::class", EXPERIMENTAL_COROUTINES_API)
+                .build(),
+        )
+        .addConstructorParamProperties(params)
+
+    classBuilder.addProperty(
+        PropertySpec.builder("dispatcher", TEST_DISPATCHER)
+            .addModifiers(KModifier.PROTECTED)
+            .initializer(CodeBlock.of("%T()", UNCONFINED_TEST_DISPATCHER))
+            .build(),
+    )
+    classBuilder.addProperty(
+        PropertySpec.builder("viewModel", targetClassName)
+            .addModifiers(KModifier.PROTECTED)
+            .mutable(true)
+            .addModifiers(KModifier.LATEINIT)
+            .build(),
+    )
+
+    classBuilder.addFunction(
+        FunSpec.builder("setUp")
+            .addModifiers(KModifier.OPEN)
+            .addAnnotation(BEFORE)
+            .addCode(
+                CodeBlock.builder()
+                    .addStatement("%T.%M(dispatcher)", DISPATCHERS, SET_MAIN)
+                    .addStatement("viewModel = %T(${params.joinToString(", ") { it.name }})", targetClassName)
+                    .build(),
+            )
+            .build(),
+    )
+    classBuilder.addFunction(
+        FunSpec.builder("tearDown")
+            .addModifiers(KModifier.OPEN)
+            .addAnnotation(AFTER)
+            .addCode(CodeBlock.of("%T.%M()", DISPATCHERS, RESET_MAIN))
+            .build(),
+    )
+
+    actionDecl.actionVariants().forEach { actionVariant ->
+        val variant = actionVariant.decl
+        val variantName = actionVariant.testName
+        // The real declaration's own ClassName, not actionDecl.nestedClass(variantName) - a leaf
+        // found under an intermediate sealed group (see actionVariants' doc comment) is nested two
+        // (or more) levels deep, not directly under actionDecl.
+        val actionClassName = variant.toClassName()
+        val ctorParams = variant.mockableConstructorParams()
+
+        val dispatchExpr: CodeBlock
+        if (ctorParams.isEmpty()) {
+            dispatchExpr = CodeBlock.of("%T", actionClassName)
+        } else {
+            classBuilder.addFunction(
+                FunSpec.builder("create$variantName")
+                    .addModifiers(KModifier.PROTECTED, KModifier.ABSTRACT)
+                    .returns(actionClassName)
+                    .build(),
+            )
+            dispatchExpr = CodeBlock.of("create$variantName()")
+        }
+
+        classBuilder.addFunction(
+            FunSpec.builder("arrange$variantName")
+                .addModifiers(KModifier.PROTECTED, KModifier.OPEN)
+                .addKdoc("Override to stub mocks before this action dispatches - a no-op by default, only needed if the action's handling actually reads one of the mocked dependencies.")
+                .build(),
+        )
+        val verifyCallArg = if (state != null) "viewModel.${state.propertyName}.value" else ""
+        classBuilder.addFunction(
+            FunSpec.builder("on$variantName")
+                .addAnnotation(TEST)
+                .addCode(
+                    CodeBlock.builder()
+                        .beginControlFlow("return %M(dispatcher)", RUN_TEST)
+                        .addStatement("arrange$variantName()")
+                        .addStatement("viewModel.$handlerName(%L)", dispatchExpr)
+                        .addStatement("verify$variantName($verifyCallArg)")
+                        .endControlFlow()
+                        .build(),
+                )
+                .build(),
+        )
+        val verifyBuilder = FunSpec.builder("verify$variantName")
+            .addModifiers(KModifier.PROTECTED, KModifier.ABSTRACT)
+            .addModifiers(KModifier.SUSPEND)
+        if (stateClassName != null) {
+            verifyBuilder.addParameter("state", stateClassName)
+        }
+        classBuilder.addFunction(verifyBuilder.build())
+    }
 
     return FileSpec.builder(packageName, abstractClassName).addType(classBuilder.build()).build()
 }
